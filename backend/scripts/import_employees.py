@@ -158,6 +158,8 @@ def main() -> None:
 
             joined = parse_date(row.get("DOJ"))
             exited = parse_date(row.get("DOR"))
+            # DOC is the confirmation date, i.e. the day probation ended.
+            confirmed = parse_date(row.get("DOC"))
 
             employee = db.scalar(
                 select(Employee).where(Employee.employee_code == code)
@@ -170,6 +172,8 @@ def main() -> None:
                     employee.date_of_joining = joined
                 if exited:
                     employee.date_of_exit = exited
+                if confirmed:
+                    employee.probation_end_date = confirmed
                 updated += 1
                 continue
 
@@ -188,6 +192,7 @@ def main() -> None:
                     # record cannot exist without one, so today stands in.
                     date_of_joining=joined or date.today(),
                     date_of_exit=exited,
+                    probation_end_date=confirmed,
                     **fields,
                 )
             )
