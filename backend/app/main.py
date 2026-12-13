@@ -21,6 +21,7 @@ from app.routers import (
     claims_router,
     company,
     dashboard,
+    device_agent,
     devices,
     documents,
     employee_portal,
@@ -134,6 +135,9 @@ app.include_router(
     devices.router,
     dependencies=[Depends(permit("attendance"))],
 )
+# No admin guard: the agent is a machine on a client LAN holding a device
+# key, not an operator with a session.
+app.include_router(device_agent.router)
 app.include_router(
     company.router,
     dependencies=[Depends(permit("company"))],

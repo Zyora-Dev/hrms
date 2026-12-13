@@ -1943,6 +1943,8 @@ class DeviceOut(DeviceBase):
     last_sync_at: datetime | None = None
     last_punch_at: datetime | None = None
     last_error: str | None = None
+    has_agent_key: bool = False
+    agent_last_seen_at: datetime | None = None
 
     model_config = {"from_attributes": True}
 
@@ -1969,6 +1971,62 @@ class DeviceFetchResult(BaseModel):
     recomputed_days: int = 0
     first_punch_at: datetime | None = None
     last_punch_at: datetime | None = None
+
+
+# --------------------------------------------------------------------------
+# On-premise agent
+# --------------------------------------------------------------------------
+
+
+class AgentKeyOut(BaseModel):
+    """The key in the clear. Only ever returned once, at issue."""
+
+    device_id: int
+    agent_key: str
+
+
+class AgentConfigOut(BaseModel):
+    """What the agent needs to find its terminal and know where to resume."""
+
+    device_id: int
+    name: str
+    host: str
+    port: int
+    password: int
+    timeout_seconds: int
+    force_udp: bool
+    omit_ping: bool
+    clear_after_fetch: bool
+    is_active: bool
+    # Nothing older than this is wanted; None means send the lot.
+    since: datetime | None = None
+    poll_seconds: int = 300
+
+
+class AgentLogIn(BaseModel):
+    user_id: str = Field(min_length=1, max_length=32)
+    # Terminal wall-clock time, no zone — the organisation's is applied here.
+    punched_at: datetime
+    status: int = 0
+    punch_type: int = 0
+
+
+class AgentInfoIn(BaseModel):
+    serial_number: str | None = Field(default=None, max_length=64)
+    model: str | None = Field(default=None, max_length=64)
+    firmware: str | None = Field(default=None, max_length=64)
+    platform: str | None = Field(default=None, max_length=64)
+    device_time: datetime | None = None
+    users: int = 0
+    records: int = 0
+
+
+class AgentPunchBatch(BaseModel):
+    logs: list[AgentLogIn] = Field(default_factory=list, max_length=5000)
+    info: AgentInfoIn | None = None
+    # Set when the agent reached us but not the terminal, so the console
+    # shows the terminal is down rather than the sync silently stalling.
+    error: str | None = Field(default=None, max_length=255)
 
 
 # --------------------------------------------------------------------------

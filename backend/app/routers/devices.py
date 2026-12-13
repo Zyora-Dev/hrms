@@ -6,19 +6,20 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app import audit
 from app.db import get_db
-from app.models import Admin, BiometricDevice, Employee
-from app.routers.attendance_router import store_punches
+from app.models import Admin, BiometricDevice
 from app.routers.auth import current_admin
+from app.routers.device_agent import issue_key
 from app.schemas import (
+    AgentKeyOut,
     DeviceCreate,
     DeviceFetchResult,
     DeviceOut,
     DeviceTestResult,
-    PunchIn,
 )
 from app.services import attendance_service as svc
-from app.services import biometric
+from app.services import biometric, device_sync
 
 router = APIRouter(prefix="/devices", tags=["devices"])
 
@@ -31,32 +32,6 @@ def get_device(db: Session, device_id: int) -> BiometricDevice:
     if not device:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Device not found")
     return device
-
-
-def employee_lookup(db: Session) -> dict[str, Employee]:
-    """Device user id → employee, falling back to the employee code.
-
-    Terminals store a number per person. Sites usually enrol people under
-    their employee code, so both are accepted and the explicit mapping wins.
-    """
-    table: dict[str, Employee] = {}
-    for employee in db.scalars(select(Employee)):
-        if employee.employee_code:
-            table.setdefault(employee.employee_code.strip().lower(), employee)
-            # "EMP-0007" enrolled as "7" on the keypad.
-            digits = employee.employee_code.strip().lstrip("0")
-            trailing = "".join(ch for ch in employee.employee_code if ch.isdigit())
-            for key in (digits, trailing, trailing.lstrip("0")):
-                if key:
-                    table.setdefault(key.lower(), employee)
-    # Explicit mapping overwrites anything guessed above.
-    for employee in db.scalars(
-        select(Employee).where(Employee.device_user_id.is_not(None))
-    ):
-        key = (employee.device_user_id or "").strip().lower()
-        if key:
-            table[key] = employee
-    return table
 
 
 @router.get("", response_model=list[DeviceOut])
@@ -185,55 +160,55 @@ def fetch_device(
         db.commit()
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
 
-    people = employee_lookup(db)
-    items: list[PunchIn] = []
-    unknown: list[str] = []
+    return device_sync.record(db, device, result)
 
-    for log in sorted(result.logs, key=lambda entry: entry.punched_at):
-        employee = people.get(log.user_id.strip().lower())
-        if employee is None:
-            if log.user_id not in unknown:
-                unknown.append(log.user_id)
-            continue
 
-        stamp = log.punched_at.replace(tzinfo=zone)
-        items.append(
-            PunchIn(
-                employee_id=employee.id,
-                punch_at=stamp,
-                direction=biometric.direction_of(log),
-                source="biometric",
-                device_id=device.serial_number or device.name,
-                # Same person, same second, same terminal is the same punch.
-                external_id=f"{device.id}:{log.user_id}:{stamp:%Y%m%d%H%M%S}",
-            )
-        )
+@router.post("/{device_id}/agent-key", response_model=AgentKeyOut)
+def create_agent_key(
+    device_id: int,
+    db: Session = Depends(get_db),
+    _: Admin = Depends(current_admin),
+):
+    """Issue a key for this device's on-premise agent.
 
-    stored = store_punches(db, items) if items else None
-
-    device.last_sync_at = datetime.now(zone)
-    if items:
-        device.last_punch_at = max(item.punch_at for item in items)
-    if result.info.serial_number:
-        device.serial_number = result.info.serial_number
-    if result.info.model:
-        device.model = result.info.model
-    device.last_error = (
-        f"{len(unknown)} unknown device user(s): {', '.join(unknown[:5])}"
-        if unknown
-        else None
+    Returned once and never again — only the hash is kept. Issuing a second
+    key retires the first, which is how one is revoked or rotated.
+    """
+    device = get_device(db, device_id)
+    key, device.agent_key_hash = issue_key(device.id)
+    device.agent_last_seen_at = None
+    audit.record(
+        db,
+        action="action",
+        entity="biometric_device",
+        entity_id=device.id,
+        label=device.name,
+        summary="Issued on-premise agent key",
+        commit=False,
     )
     db.commit()
+    return AgentKeyOut(device_id=device.id, agent_key=key)
 
-    return DeviceFetchResult(
-        received=len(result.logs),
-        stored=stored.stored if stored else 0,
-        duplicates=stored.duplicates if stored else 0,
-        unmatched=unknown,
-        recomputed_days=stored.recomputed_days if stored else 0,
-        first_punch_at=min((i.punch_at for i in items), default=None),
-        last_punch_at=max((i.punch_at for i in items), default=None),
+
+@router.delete("/{device_id}/agent-key", status_code=status.HTTP_204_NO_CONTENT)
+def revoke_agent_key(
+    device_id: int,
+    db: Session = Depends(get_db),
+    _: Admin = Depends(current_admin),
+):
+    device = get_device(db, device_id)
+    device.agent_key_hash = None
+    device.agent_last_seen_at = None
+    audit.record(
+        db,
+        action="action",
+        entity="biometric_device",
+        entity_id=device.id,
+        label=device.name,
+        summary="Revoked on-premise agent key",
+        commit=False,
     )
+    db.commit()
 
 
 @router.post("/fetch-all", response_model=list[DeviceFetchResult])

@@ -25,6 +25,7 @@ MIGRATIONS = [
     "migrate_employee_portal",
     "migrate_portal_extras",
     "migrate_security",
+    "migrate_agent_keys",
 ]
 
 # Defaults every install needs. Order is free; none depends on another.

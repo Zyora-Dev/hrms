@@ -1370,9 +1370,21 @@ class BiometricDevice(Base):
     last_punch_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(String(255))
 
+    # Sites on a private line cannot be dialled from here, so an agent on
+    # their LAN reads the terminal and posts in. It signs in with this key
+    # instead of an admin session; only the hash is kept.
+    agent_key_hash: Mapped[str | None] = mapped_column(String(255))
+    agent_last_seen_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+    @property
+    def has_agent_key(self) -> bool:
+        return bool(self.agent_key_hash)
 
 
 class AuditLog(Base):
