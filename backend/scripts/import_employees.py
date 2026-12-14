@@ -112,7 +112,9 @@ def main() -> None:
         sys.exit("Usage: python -m scripts.import_employees <csv-path> [email-domain]")
 
     path = sys.argv[1]
-    domain = (sys.argv[2] if len(sys.argv) == 3 else "amaari.local").lstrip("@")
+    # Not ".local" or ".invalid": both are reserved names that EmailStr rejects,
+    # which would make every employee row fail validation on read.
+    domain = (sys.argv[2] if len(sys.argv) == 3 else "amaari.spectrasaas.in").lstrip("@")
 
     Base.metadata.create_all(engine)
 
