@@ -3,3 +3,5 @@
 aws-key/
 *.pem
 Employeelist.csv
+agent/agent.ini
+agent/venv/
